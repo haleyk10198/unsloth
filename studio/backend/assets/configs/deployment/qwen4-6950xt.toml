@@ -1,0 +1,93 @@
+# qwen4-6950xt.toml
+#
+# Portable configuration for the Qwen4-35B-A3B + RX 6950 XT (gfx1030) setup on
+# WSL2. Every path is built from environment variables so the file works on any
+# system with a different home directory or layout.
+#
+# Usage: load with a TOML parser, then expand the "${VAR}" placeholders with
+# os.path.expandvars() (Python) or envsubst (shell). Values fall back to the
+# documented defaults when the variable is unset:
+#
+#   ${HOME}                user home directory        (required)
+#   ${UNSLOTH_HOME}        Unsloth Studio install     default: ${HOME}/unsloth
+#   ${STRATA_HOME}         Strata worktree checkout   default: ${HOME}/strata-worktree
+#   ${WORKSPACE}           agent workspace scratch    default: ${HOME}/workspace
+#   ${HF_HOME}             Hugging Face hub cache     default: ${XDG_CACHE_HOME or ~/.cache}/huggingface
+#
+# Environment variables exported for the engine child (ROCm over the WSL2 dxg
+# bridge) — the same shape as .envrc in the Strata worktree.
+
+[meta]
+name = "qwen4-6950xt"
+description = "Qwen4-35B-A3B GGUF served by the Strata engine on an AMD RX 6950 XT (gfx1030) under WSL2 dxg"
+platform = "wsl2"
+version = 1
+
+[paths]
+# Unsloth Studio installation root. Contains the venv at unsloth_studio/lib/pythonX.Y/site-packages.
+unsloth_home = "${UNSLOTH_HOME}"
+unsloth_site_packages = "${UNSLOTH_HOME}/unsloth_studio/lib/python3.12/site-packages"
+unsloth_fork = "${WORKSPACE}/unsloth-fork"
+
+# Strata worktree: strata.py CLI, strata_control/, serve/ and the engine tests.
+strata_home = "${STRATA_HOME}"
+
+# Agent workspace: staging patches and scratch artifacts.
+workspace = "${WORKSPACE}"
+staging_dxg_patch = "${WORKSPACE}/staging/sync_studio_dxg_patch"
+config_dir = "${WORKSPACE}/config"
+
+# Model cache: the strata GGUF catalog data lives in a ".unsloth-strata" dir
+# beside the Hugging Face hub cache (STRATA_CACHE_DIR in studio's engine_strata.py).
+# HF_HOME overrides XDG_CACHE_HOME, which defaults to ~/.cache (see managed_engine.py).
+hf_cache = "${HF_HOME}"
+strata_cache = "${hf_cache}/.unsloth-strata"
+
+# DXG bridge libraries: librocdxg.so pairing for the engine child (legacy v2/v3
+# path; the v4 patch uses the venv _rocm_sdk_devel lib dir instead).
+dxg_libs = "${HOME}/.local/share/strata-dxg-libs"
+
+# Logs and durable notes.
+logs = "${HOME}/.local/state/strata/logs"
+dxg_patch_stale_note = "${HOME}/.roo/skills/gpu-reset-monitor/dxg-patch-stale.txt"
+
+[model]
+family = "qwen4-35b-a3b"
+hub_repo = "unsloth/Qwen4-35B-A3B-GGUF"
+variant = "IQ3_XXS"
+served_name = "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF:IQ3_XXS"
+gguf_file = "Qwen4-35B-A3B-GSQ-RCO-GGUF-IQ3_XXS.gguf"
+
+[hardware]
+gpu = "AMD Radeon RX 6950 XT"
+gfx = "gfx1030"
+vram_gb = 16
+gpu_indices = [0]
+
+[rocm]
+# ROCm SDK roots inside the Studio venv (set by the dxg patch's rocm_library_path()).
+rocm_site = "${UNSLOTH_HOME}/unsloth_studio/lib/python3.12/site-packages"
+rocm_path = "${rocm_site}/_rocm_sdk_devel/lib"
+hip_path = "${rocm_site}/_rocm_sdk_devel/lib"
+hip_device_lib_path = "${rocm_site}/_rocm_sdk_core/lib/llvm/amdgcn"
+rocblas_tensile_libpath = "${rocm_site}/_rocm_sdk_libraries/lib/rocblas/library"
+
+# Loader order matters: venv core HSA (24.0.0, sha 3fe3af9d) must shadow the
+# engine's bundled HSA 23.0.0 (6638287b), which crashes with any librocdxg.
+# venv devel carries librocdxg 66c5e6d1 — the measured working pairing.
+ld_library_path = "${rocm_site}/_rocm_sdk_core/lib:${rocm_site}/_rocm_sdk_devel/lib:${rocm_site}/_rocm_sdk_libraries/lib:/usr/lib/wsl/lib"
+
+[env]
+# Put the environment's LD_LIBRARY_PATH before the engine's own package folder
+# so the venv HSA shadows the bundle (honored by strata_control/childenv).
+STRATA_LIB_DIRS_FIRST = "1"
+# WSL2: HSA must detect the card through DXG (/dev/dxg).
+HSA_ENABLE_DXG_DETECTION = "1"
+# CUDA-style enumeration order used by Studio's hardware detection.
+CUDA_DEVICE_ORDER = "PCI_BUS_ID"
+
+[services]
+# Systemd units involved in the setup.
+studio = "unsloth-studio.service"
+upgrade = "unsloth-upgrade.service"
+gpu_reclaim = "unsloth-gpu-reclaim"
